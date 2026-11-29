@@ -154,3 +154,25 @@ def test_status_badge_clears_score_badge_on_portrait_photo():
     photo = QRect(10, 20, 75, 112)                      # portrait in the 3:2 box
     score = QRect(photo.right() - 31, photo.bottom() - 21, 26, 16)
     assert not status_badge_rect(photo, 24, blur_shown=False).intersects(score)
+
+
+def test_grouped_view_keeps_single_photo_groups_in_order(qtbot):
+    """A single photo stays at its own place as a 1-photo group, not in a separate section."""
+    from pathlib import Path
+
+    from myphotoworks.models.group_session import GroupSession
+    from myphotoworks.models.photo_item import PhotoItem
+
+    photos = [PhotoItem(Path(f"p{i}.jpg")) for i in range(5)]
+    session = GroupSession(photos, [[0, 1], [2], [3, 4]])
+    panel = ThumbnailPanel()
+    qtbot.addWidget(panel)
+    panel._grouped_view = True
+    panel._session = session
+    layout = list(panel._layout())
+    kinds = [k for k, _ in layout]
+    assert kinds == ["header", "photo", "photo", "header", "photo", "header", "photo", "photo"]
+    headers = [v for k, v in layout if k == "header"]
+    assert headers[1].startswith("그룹 2 · 1장")
+    assert not any("단독 사진" in h for h in headers)
+    assert [v for k, v in layout if k == "photo"] == photos
