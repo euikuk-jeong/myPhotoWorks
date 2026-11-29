@@ -460,20 +460,12 @@ class ThumbnailPanel(QListWidget):
                 if p.is_adopted or not self._adopted_only:
                     yield "photo", p
             return
-        singles: list[PhotoItem] = []
-        for g in s.groups():
+        for g in s.groups():  # single photos stay in order as 1-photo groups
             shown = [p for p in g.photos if p.is_adopted or not self._adopted_only]
-            if g.is_single:
-                singles.extend(shown)
-                continue
             if shown:
                 yield "header", self._group_title(g, len(shown))
                 for p in shown:
                     yield "photo", p
-        if singles:
-            yield "header", f"단독 사진 · {len(singles):,}장"
-            for p in singles:
-                yield "photo", p
 
     def _group_title(self, group, shown: int) -> str:
         n = len(group.photos)
