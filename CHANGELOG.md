@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-29
+
+### Changed
+- 그룹 보기에서 단독 사진을 맨 아래 "단독 사진" 구역에 모으지 않고 촬영 순서 자리에 1장 그룹(`그룹 N · 1장`)으로 표시해, 그룹 조정 시 순서를 따라가며 누락 없이 확인 가능
+
+### Fixed
+- 그룹 보기의 그룹 번호가 단독 사진 자리만큼 건너뛰던 문제 수정(그룹 리뷰 창의 번호와 일치)
+
 ## [1.7.0] - 2026-10-17
 
 ### Fixed
