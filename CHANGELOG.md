@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-05
+
+### Added
+- 미리보기에서 사진 회전: `[` 왼쪽, `]` 오른쪽으로 90°씩 (액션바 ↺ / ↻ 버튼도 제공). 1·2·3 화면이 함께 돌고 각 화면에 `↻ 90°` 배지 표시. 회전은 미리보기와 저장 결과에 적용되며 썸네일은 그대로
+
+### Fixed
+- 저장한 파일의 EXIF 크기 태그(PixelX/YDimension)를 실제 크기로 갱신하고, 원본과 맞지 않게 된 내장 썸네일을 제거
+
 ## [1.8.0] - 2026-11-29
 
 ### Changed
