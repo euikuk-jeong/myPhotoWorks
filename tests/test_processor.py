@@ -214,3 +214,73 @@ class TestSave:
         saved_exif = piexif.load(str(out))
         orientation = saved_exif["0th"].get(piexif.ImageIFD.Orientation)
         assert orientation == 1
+
+
+class TestProcessRotation:
+    """PhotoItem.rotation (사용자 회전, 시계방향 90° 단위)은 효과·resize 전에 적용된다."""
+
+    def test_photo_item_rotation_defaults_to_zero(self, tmp_path):
+        assert make_photo_item(make_jpeg_file(tmp_path)).rotation == 0
+
+    def test_rotation_90_turns_landscape_into_portrait(self, tmp_path):
+        photo = make_photo_item(make_jpeg_file(tmp_path, 200, 100))
+        photo.rotation = 90
+        assert processor.process(photo, AppSettings()).size == (100, 200)
+
+    def test_rotation_180_keeps_size(self, tmp_path):
+        photo = make_photo_item(make_jpeg_file(tmp_path, 200, 100))
+        photo.rotation = 180
+        assert processor.process(photo, AppSettings()).size == (200, 100)
+
+    def test_rotation_applied_with_source_image(self, tmp_path):
+        """미리보기 경로(source_image 캐시)도 같은 회전을 받는다; 캐시 원본은 그대로."""
+        path = make_jpeg_file(tmp_path, 200, 100)
+        photo = make_photo_item(path)
+        photo.rotation = 270
+        cached = Image.open(path).convert("RGB")
+        result = processor.process(photo, AppSettings(), source_image=cached)
+        assert result.size == (100, 200)
+        assert cached.size == (200, 100)
+
+    def test_rotation_applied_before_resize(self, tmp_path):
+        """SHORT 축 resize는 회전 후 크기 기준: 2000x1000 → 회전 1000x2000 → 짧은 축 500."""
+        photo = make_photo_item(make_jpeg_file(tmp_path, 2000, 1000))
+        photo.rotation = 90
+        settings = AppSettings(resize_enabled=True, resize_axis=ResizeAxis.SHORT, resize_px=500)
+        assert processor.process(photo, settings).size == (500, 1000)
+
+    def test_saved_rotated_image_has_normal_orientation(self, tmp_path):
+        import piexif
+        src = make_jpeg_file(tmp_path, 200, 100)
+        piexif.insert(piexif.dump({"0th": {piexif.ImageIFD.Orientation: 1}}), str(src))
+        photo = make_photo_item(src)
+        photo.rotation = 90
+        out = tmp_path / "out.jpg"
+        processor.save(processor.process(photo, AppSettings()), out, AppSettings(), source_path=src)
+        with Image.open(out) as saved:
+            assert saved.size == (100, 200)
+        assert piexif.load(str(out))["0th"].get(piexif.ImageIFD.Orientation) == 1
+
+    def test_saved_rotated_image_drops_stale_exif_size_and_thumbnail(self, tmp_path):
+        """90° 회전 후 원본 EXIF의 크기·썸네일(가로)이 남으면 탐색기 미리보기가 옆으로 누움."""
+        import io
+
+        import piexif
+        src = make_jpeg_file(tmp_path, 200, 100)
+        thumb = io.BytesIO()
+        Image.new("RGB", (40, 20)).save(thumb, format="JPEG")
+        piexif.insert(piexif.dump({
+            "0th": {piexif.ImageIFD.Orientation: 1},
+            "Exif": {piexif.ExifIFD.PixelXDimension: 200, piexif.ExifIFD.PixelYDimension: 100},
+            "1st": {piexif.ImageIFD.JPEGInterchangeFormat: 0,
+                    piexif.ImageIFD.JPEGInterchangeFormatLength: 0},
+            "thumbnail": thumb.getvalue(),
+        }), str(src))
+        photo = make_photo_item(src)
+        photo.rotation = 90
+        out = tmp_path / "out.jpg"
+        processor.save(processor.process(photo, AppSettings()), out, AppSettings(), source_path=src)
+        saved = piexif.load(str(out))
+        assert saved["Exif"][piexif.ExifIFD.PixelXDimension] == 100
+        assert saved["Exif"][piexif.ExifIFD.PixelYDimension] == 200
+        assert not saved.get("thumbnail")

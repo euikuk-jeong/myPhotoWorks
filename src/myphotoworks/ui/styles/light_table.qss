@@ -485,6 +485,15 @@ QLabel#pane-title {
     padding: 3px 2px;
 }
 
+QLabel#pane-rotation {
+    background: @warn;
+    color: @on_primary;
+    border-radius: 4px;
+    font-size: 8.5pt;
+    font-weight: 600;
+    padding: 1px 6px;
+}
+
 QLabel#hint-label {
     color: @text_muted;
     font-size: 8.5pt;

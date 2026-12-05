@@ -8,6 +8,7 @@ from pathlib import Path
 import piexif
 from PIL import Image, ImageOps
 
+from myphotoworks.core.orientation import rotate_image
 from myphotoworks.models.photo_item import PhotoItem
 from myphotoworks.models.settings import AppSettings, CorrectionMode
 from myphotoworks.processing import effects
@@ -30,6 +31,7 @@ def process(
     source_image: optional pre-loaded PIL Image to skip disk I/O.
 
     Effect chain order:
+      0. User rotation     (photo_item.rotation, after the EXIF transpose)
       1. Correction mode  (if apply_effects)
          NONE              → skip
          AUTO_LEVEL        → auto_level()
@@ -50,6 +52,9 @@ def process(
         image = ImageOps.exif_transpose(Image.open(photo_item.source_path)).convert("RGB")
         logger.debug("[process] Image.open + convert %.1f ms",
                      (time.perf_counter() - t0) * 1000)
+
+    if photo_item.rotation:
+        image = rotate_image(image, photo_item.rotation)
 
     if apply_effects:
         mode = settings.correction_mode
@@ -120,6 +125,15 @@ def save(
             # Pixels are already rotated by exif_transpose; reset Orientation to Normal
             # so viewers don't rotate again.
             exif_bytes.setdefault("0th", {})[piexif.ImageIFD.Orientation] = 1
+            # The pixels may be turned or resized: keep the size tags true and drop the
+            # source's embedded thumbnail (it would show the old framing / orientation).
+            exif_ifd = exif_bytes.setdefault("Exif", {})
+            if (piexif.ExifIFD.PixelXDimension in exif_ifd
+                    or piexif.ExifIFD.PixelYDimension in exif_ifd):
+                exif_ifd[piexif.ExifIFD.PixelXDimension] = image.width
+                exif_ifd[piexif.ExifIFD.PixelYDimension] = image.height
+            exif_bytes["1st"] = {}
+            exif_bytes["thumbnail"] = None
             kwargs["exif"] = piexif.dump(exif_bytes)
         except Exception:
             pass
