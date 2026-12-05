@@ -24,6 +24,7 @@ class PhotoItem:
     status: ProcessStatus = ProcessStatus.PENDING
     processed_image: "Image.Image | None" = None
     error_message: str = ""
+    rotation: int = 0              # user rotation, degrees clockwise (0/90/180/270), after EXIF
 
     # --- Lumis Flow grouping (filled by GroupSession) ---
     group_id: int | None = None
