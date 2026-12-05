@@ -15,7 +15,7 @@ import pytest
 from PIL import Image, ImageOps
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QComboBox, QSlider, QSpinBox
+from PyQt6.QtWidgets import QComboBox, QLabel, QSlider, QSpinBox
 
 from myphotoworks.models.photo_item import PhotoItem
 from myphotoworks.models.settings import AppSettings
@@ -610,3 +610,82 @@ class TestExifTransposeOnLoad:
     def test_layout_has_no_update_layout_method(self, window):
         """_update_layout_for_image 메서드는 제거되어 존재하지 않아야 함."""
         assert not hasattr(window, "_update_layout_for_image")
+
+
+# ---------------------------------------------------------------------------
+# Rotation — [ / ] 수동 회전, 회전 표시, 얼굴 기반 자동 회전
+# ---------------------------------------------------------------------------
+
+class TestRotation:
+    """회전은 현재 사진(PhotoItem.rotation)에 기록되어 1·2·3 pane이 함께 다시 그려진다."""
+
+    @pytest.fixture(autouse=True)
+    def _no_render(self, window):
+        with patch.object(window, "_trigger_render"):
+            yield
+
+    def current(self, window) -> PhotoItem:
+        return window._photos[window._index]
+
+    def test_right_bracket_rotates_clockwise(self, window):
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        assert self.current(window).rotation == 90
+
+    def test_left_bracket_rotates_counter_clockwise(self, window):
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketLeft))
+        assert self.current(window).rotation == 270
+
+    def test_four_turns_return_to_zero(self, window):
+        for _ in range(4):
+            window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        assert self.current(window).rotation == 0
+
+    def test_rotation_only_changes_current_photo(self, window):
+        window._index = 1
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        assert [p.rotation for p in window._photos] == [0, 90, 0]
+
+    def test_rotation_rerenders_all_three_panes_and_refits(self, window):
+        window._user_has_zoomed = True
+        window._trigger_render.reset_mock()
+        with patch.object(window, "_force_fit_all"):
+            window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        assert sorted(c.args[0] for c in window._trigger_render.call_args_list) == [0, 1, 2]
+        assert window._user_has_zoomed is False
+
+    @pytest.mark.parametrize("key", [Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight])
+    def test_brackets_intercepted_from_child_widgets(self, window, key):
+        """[ ] 는 SpinBox 등 어떤 자식 위젯에 포커스가 있어도 회전 단축키로 동작."""
+        child = QSpinBox(window)
+        event = make_key_event(key)
+        with patch.object(window, "keyPressEvent") as mock_kpe:
+            result = window.eventFilter(child, event)
+        assert result is True
+        mock_kpe.assert_called_once_with(event)
+
+    # --- 회전 표시 ---------------------------------------------------------
+
+    def test_badges_hidden_when_not_rotated(self, window):
+        assert all(p.rotation_badge.isHidden() for p in window._panes)
+
+    def test_all_three_pane_badges_show_rotation(self, window):
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        for pane in window._panes:
+            assert not pane.rotation_badge.isHidden()
+            assert "90°" in pane.rotation_badge.text()
+
+    def test_badges_hide_again_after_full_turn(self, window):
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketRight))
+        window.keyPressEvent(make_key_event(Qt.Key.Key_BracketLeft))
+        assert all(p.rotation_badge.isHidden() for p in window._panes)
+
+    def test_badges_follow_photo_on_navigation(self, window):
+        window._photos[1].rotation = 180
+        window._go_next()
+        assert all("180°" in p.rotation_badge.text() for p in window._panes)
+        window._go_prev()
+        assert all(p.rotation_badge.isHidden() for p in window._panes)
+
+    def test_hint_mentions_rotation_keys(self, window):
+        hint = window.statusBar().findChild(QLabel, "hint-label")
+        assert "[" in hint.text() and "]" in hint.text()

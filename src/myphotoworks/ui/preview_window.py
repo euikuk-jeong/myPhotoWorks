@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from myphotoworks.core.orientation import normalize_rotation
 from myphotoworks.models.photo_item import PhotoItem
 from myphotoworks.models.settings import AppSettings, CorrectionMode
 from myphotoworks.processing import processor
@@ -430,6 +431,11 @@ class _Pane(QWidget):
         self._title_lbl = QLabel(title)
         self._title_lbl.setObjectName("pane-title")
         hl.addWidget(self._title_lbl, 1)
+        # rotation of the shown photo ("↻ 90°"); hidden while upright
+        self.rotation_badge = QLabel()
+        self.rotation_badge.setObjectName("pane-rotation")
+        self.rotation_badge.hide()
+        hl.addWidget(self.rotation_badge)
         layout.addWidget(header)
 
         self.image_view = _ImageView()
@@ -443,6 +449,10 @@ class _Pane(QWidget):
 
     def set_title(self, title: str) -> None:
         self._title_lbl.setText(title)
+
+    def set_rotation(self, rotation: int) -> None:
+        self.rotation_badge.setText(f"↻ {rotation}°")
+        self.rotation_badge.setHidden(rotation == 0)
 
 
 # ---------------------------------------------------------------------------
@@ -560,6 +570,7 @@ class PreviewWindow(QMainWindow):
     Space           skip → next
     Del             delete original → next
     ← / ` / →       previous / next photo
+    [ / ]           rotate the photo 90° counter-clockwise / clockwise (all 3 panes)
     E               toggle EXIF floating panel
     """
 
@@ -661,6 +672,10 @@ class PreviewWindow(QMainWindow):
         _btn("3 선택", "3", self._on_save_3)
         action_bar.addStretch()
 
+        _btn("↺", "[", lambda: self._rotate_current(-90))
+        _btn("↻", "]", lambda: self._rotate_current(90))
+        action_bar.addSpacing(12)
+
         self._exif_btn = _btn("EXIF", "E")
         self._exif_btn.setCheckable(True)
         self._exif_btn.toggled.connect(self._toggle_exif)
@@ -674,7 +689,7 @@ class PreviewWindow(QMainWindow):
         self.setStatusBar(status_bar)
         hint = QLabel(
             "1 · 2 · 3  해당 옵션으로 저장      Del  원본 삭제      ← `  이전      → 4  다음"
-            "      E  EXIF      Home  화면 맞춤"
+            "      [ ]  회전      E  EXIF      Home  화면 맞춤"
         )
         hint.setObjectName("hint-label")
         status_bar.addWidget(hint)
@@ -772,6 +787,8 @@ class PreviewWindow(QMainWindow):
                     f"{photo.source_path.name}\n\n손상된 이미지 파일입니다:\n{exc}",
                 )
                 return
+
+        self._update_rotation_display()
 
         # Kick off background renders for all panes
         for i in range(_PANE_COUNT):
@@ -876,6 +893,36 @@ class PreviewWindow(QMainWindow):
         # pixmap is in place, unless the user has manually zoomed/panned.
         if not self._user_has_zoomed:
             self._force_fit_all()
+
+    # ------------------------------------------------------------------
+    # Rotation
+    # ------------------------------------------------------------------
+
+    def _current_photo(self) -> PhotoItem:
+        return self._photos[self._index]
+
+    def _rotate_current(self, delta: int) -> None:
+        """Turn the shown photo by ``delta`` degrees clockwise."""
+        if not self._photos:
+            return
+        photo = self._current_photo()
+        photo.rotation = normalize_rotation(photo.rotation + delta)
+        self._on_rotation_changed()
+
+    def _on_rotation_changed(self) -> None:
+        """Re-render all three panes of the shown photo and fit the new aspect ratio."""
+        self._update_rotation_display()
+        self._user_has_zoomed = False
+        for i in range(_PANE_COUNT):
+            self._trigger_render(i)
+        QTimer.singleShot(0, self._force_fit_all)
+
+    def _update_rotation_display(self) -> None:
+        if not self._photos:
+            return
+        photo = self._current_photo()
+        for pane in self._panes:
+            pane.set_rotation(photo.rotation)
 
     # ------------------------------------------------------------------
     # EXIF floating panel
@@ -1002,8 +1049,9 @@ class PreviewWindow(QMainWindow):
             and self.isAncestorOf(obj)
         ):
             key = event.key()
-            # E / Home: no conflict with any child widget → always intercept
-            if key in (Qt.Key.Key_E, Qt.Key.Key_Home):
+            # E / Home / [ ]: no conflict with any child widget → always intercept
+            if key in (Qt.Key.Key_E, Qt.Key.Key_Home,
+                       Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight):
                 self.keyPressEvent(event)
                 return True
             # Nav keys: always intercept (slider is adjusted via mouse/wheel, not keyboard)
@@ -1040,6 +1088,10 @@ class PreviewWindow(QMainWindow):
             self._go_next()
         elif key == Qt.Key.Key_Delete:
             self._on_delete()
+        elif key == Qt.Key.Key_BracketLeft:
+            self._rotate_current(-90)
+        elif key == Qt.Key.Key_BracketRight:
+            self._rotate_current(90)
         elif key == Qt.Key.Key_E:
             self._exif_btn.toggle()
         elif key == Qt.Key.Key_Home:
