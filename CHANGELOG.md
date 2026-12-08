@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- 저장할 때 EXIF 입력: 출력 탭의 "EXIF 입력"에서 카메라 모델·제조자·소프트웨어·촬영날짜를 지정. Off / 강제 지정 / EXIF 정보가 없는 경우에만 지정(항목별 판단) 중 선택하고, 항목마다 체크박스로 저장 여부를 정함. 촬영날짜는 지정한 일시 또는 파일을 저장하는 시점의 현재 시간. EXIF가 없는 PNG·BMP 원본에도 적용
+
+### Fixed
+- 큰 메타데이터(XMP 등)가 든 TIFF를 저장할 때 `EXIF data is too long` 오류로 실패하던 문제 수정: JPEG 한도(약 64KB)를 넘으면 가장 큰 태그부터 빼고 저장
+- 일괄 처리 중 설정을 바꾸면 아직 저장하지 않은 사진에 바뀐 설정이 섞이던 문제 수정
+
 ## [1.9.0] - 2026-12-05
 
 ### Added

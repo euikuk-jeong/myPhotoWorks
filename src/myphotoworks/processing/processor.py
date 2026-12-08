@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 
 import piexif
@@ -10,7 +11,7 @@ from PIL import Image, ImageOps
 
 from myphotoworks.core.orientation import rotate_image
 from myphotoworks.models.photo_item import PhotoItem
-from myphotoworks.models.settings import AppSettings, CorrectionMode
+from myphotoworks.models.settings import AppSettings, CorrectionMode, ExifFillMode
 from myphotoworks.processing import effects
 from myphotoworks.processing.resize import resize_by_axis
 
@@ -107,35 +108,127 @@ def process(
     return image
 
 
+# The fields the user can specify: (IFD, tag)
+_MAKE = ("0th", piexif.ImageIFD.Make)
+_MODEL = ("0th", piexif.ImageIFD.Model)
+_SOFTWARE = ("0th", piexif.ImageIFD.Software)
+_DATE = ("Exif", piexif.ExifIFD.DateTimeOriginal)
+
+
+def _is_blank(field: tuple[str, int], raw) -> bool:
+    """No usable value: absent, only spaces/NULs, or a date of zeros ("0000:00:00 00:00:00")."""
+    if not isinstance(raw, bytes):
+        return raw is None
+    return not raw.strip(b" \x00:0" if field == _DATE else b" \x00")
+
+
+def _fill_exif(exif: dict, settings: AppSettings) -> None:
+    """Write the user-specified fields into *exif* (a piexif dict) following exif_fill_mode."""
+    if settings.exif_fill_mode == ExifFillMode.OFF:
+        return
+    date = datetime.now() if settings.exif_date_now else settings.exif_date
+    # not strftime: %Y is not zero-padded on every platform
+    date_text = date.isoformat(" ", "seconds").replace("-", ":") if date else ""
+    for field, enabled, text in (
+        (_MAKE, settings.exif_make_enabled, settings.exif_make),
+        (_MODEL, settings.exif_model_enabled, settings.exif_model),
+        (_SOFTWARE, settings.exif_software_enabled, settings.exif_software),
+        (_DATE, settings.exif_date_enabled, date_text),
+    ):
+        ifd_name, tag = field
+        ifd = exif.setdefault(ifd_name, {})
+        if not enabled or not text.strip():
+            continue
+        if settings.exif_fill_mode == ExifFillMode.MISSING and not _is_blank(field, ifd.get(tag)):
+            continue
+        ifd[tag] = text.strip().encode("utf-8")
+        if field == _DATE:
+            # these refine the time that was just replaced
+            ifd.pop(piexif.ExifIFD.SubSecTimeOriginal, None)
+            ifd.pop(piexif.ExifIFD.OffsetTimeOriginal, None)
+
+
+def _embedded_exif(path: Path) -> dict:
+    """EXIF of a format piexif cannot open (PNG), through Pillow; {} if there is none."""
+    try:
+        with Image.open(path) as img:
+            return piexif.load(img.info["exif"])
+    except Exception:
+        return {}
+
+
+_MAX_EXIF_BYTES = 65533    # a JPEG holds EXIF in one segment with a 2-byte length
+
+
+def _dump_within_limit(exif: dict) -> bytes:
+    """piexif.dump, dropping the largest values until the block fits a JPEG (a TIFF may carry
+    big XMP / Photoshop data among its ordinary tags)."""
+    data = piexif.dump(exif)
+    while len(data) > _MAX_EXIF_BYTES:
+        size, ifd_name, tag = max(
+            (len(value), ifd_name, tag)
+            for ifd_name in ("0th", "Exif")
+            for tag, value in exif[ifd_name].items()
+            if isinstance(value, (bytes, tuple))
+        )
+        logger.warning("[save] EXIF too long for JPEG: dropped tag %d (%d bytes)", tag, size)
+        del exif[ifd_name][tag]
+        data = piexif.dump(exif)
+    return data
+
+
+def _output_exif(image: Image.Image, settings: AppSettings, source_path: Path) -> bytes | None:
+    """EXIF block for the saved file: the source's, corrected and filled; None = no EXIF."""
+    fill = settings.exif_fill_mode != ExifFillMode.OFF
+    try:
+        exif = piexif.load(str(source_path))
+    except Exception:          # unreadable, or a format piexif does not know (PNG, BMP)
+        if not fill:
+            return None
+        exif = _embedded_exif(source_path)
+    # Pixels are already rotated by exif_transpose; reset Orientation to Normal
+    # so viewers don't rotate again.
+    exif.setdefault("0th", {})[piexif.ImageIFD.Orientation] = 1
+    # The pixels may be turned or resized: keep the size tags true and drop the
+    # source's embedded thumbnail (it would show the old framing / orientation).
+    exif_ifd = exif.setdefault("Exif", {})
+    if (piexif.ExifIFD.PixelXDimension in exif_ifd
+            or piexif.ExifIFD.PixelYDimension in exif_ifd):
+        exif_ifd[piexif.ExifIFD.PixelXDimension] = image.width
+        exif_ifd[piexif.ExifIFD.PixelYDimension] = image.height
+    exif["1st"] = {}
+    exif["thumbnail"] = None
+    _fill_exif(exif, settings)
+    try:
+        return _dump_within_limit(exif)
+    except Exception:          # some source tag cannot be written back
+        if not fill:
+            return None
+    # Keep at least the fields this feature is about.
+    minimal: dict = {"0th": {piexif.ImageIFD.Orientation: 1}, "Exif": {}}
+    for ifd_name, tag in (_MAKE, _MODEL, _SOFTWARE, _DATE):
+        raw = exif[ifd_name].get(tag)
+        if isinstance(raw, bytes):
+            minimal[ifd_name][tag] = raw
+    return piexif.dump(minimal)
+
+
 def save(
     image: Image.Image,
     output_path: Path,
     settings: AppSettings,
     source_path: Path | None = None,
 ) -> None:
-    """Save the processed image as JPEG, preserving EXIF from source."""
+    """Save the processed image as JPEG, preserving EXIF from source and adding the fields the
+    user specified (settings.exif_*)."""
     kwargs: dict = {
         "quality": settings.output_quality,
         "subsampling": 0,
     }
 
     if source_path is not None:
-        try:
-            exif_bytes = piexif.load(str(source_path))
-            # Pixels are already rotated by exif_transpose; reset Orientation to Normal
-            # so viewers don't rotate again.
-            exif_bytes.setdefault("0th", {})[piexif.ImageIFD.Orientation] = 1
-            # The pixels may be turned or resized: keep the size tags true and drop the
-            # source's embedded thumbnail (it would show the old framing / orientation).
-            exif_ifd = exif_bytes.setdefault("Exif", {})
-            if (piexif.ExifIFD.PixelXDimension in exif_ifd
-                    or piexif.ExifIFD.PixelYDimension in exif_ifd):
-                exif_ifd[piexif.ExifIFD.PixelXDimension] = image.width
-                exif_ifd[piexif.ExifIFD.PixelYDimension] = image.height
-            exif_bytes["1st"] = {}
-            exif_bytes["thumbnail"] = None
-            kwargs["exif"] = piexif.dump(exif_bytes)
-        except Exception:
-            pass
+        exif_bytes = _output_exif(image, settings, source_path)
+        if exif_bytes is not None:
+            kwargs["exif"] = exif_bytes
 
     image.save(output_path, format="JPEG", **kwargs)
