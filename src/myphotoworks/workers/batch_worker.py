@@ -1,6 +1,7 @@
 """BatchWorker — QThread that processes photos sequentially."""
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -34,7 +35,7 @@ class BatchWorker(QThread):
     ) -> None:
         super().__init__()
         self._photos = photos
-        self._settings = settings
+        self._settings = dataclasses.replace(settings)  # the panel edits its object in place
         # FIRST_FILE 모드에서 사용할 기준 디렉터리
         self._first_file_dir = first_file_dir or (
             photos[0].source_path.parent if photos else Path(".")

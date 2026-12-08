@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
@@ -14,6 +15,12 @@ class OutputPathMode(Enum):
     FIRST_FILE = "first_file"  # 첫 번째 파일 기준 output 폴더
     PER_FILE = "per_file"      # 각 파일별 output 폴더
     CUSTOM = "custom"          # 직접 지정 경로
+
+
+class ExifFillMode(Enum):
+    OFF = "off"
+    FORCE = "force"      # 원본 값이 있어도 덮어씀
+    MISSING = "missing"  # 원본에 값이 없는 항목만 채움 (항목별 판단)
 
 
 class CorrectionMode(str, Enum):
@@ -43,6 +50,18 @@ class AppSettings:
     output_prefix: str = ""
     output_suffix: str = ""
     output_quality: int = 90   # 1~100
+
+    # EXIF written on save (a field is written only if enabled and not blank)
+    exif_fill_mode: ExifFillMode = ExifFillMode.OFF
+    exif_model_enabled: bool = False
+    exif_model: str = ""
+    exif_make_enabled: bool = False
+    exif_make: str = ""
+    exif_software_enabled: bool = False
+    exif_software: str = ""
+    exif_date_enabled: bool = False
+    exif_date_now: bool = True            # the moment each file is saved; ignores exif_date
+    exif_date: datetime | None = None
 
     # Lumis Flow grouping
     grouping_mode: GroupingMode = GroupingMode.AUTO

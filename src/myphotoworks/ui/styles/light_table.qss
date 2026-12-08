@@ -303,6 +303,7 @@ QSlider::handle:horizontal:disabled {
 QDoubleSpinBox,
 QSpinBox,
 QLineEdit,
+QDateTimeEdit,
 QComboBox {
     background: @field;
     color: @text;
@@ -315,6 +316,7 @@ QComboBox {
 QDoubleSpinBox:focus,
 QSpinBox:focus,
 QLineEdit:focus,
+QDateTimeEdit:focus,
 QComboBox:focus {
     border-color: @text_muted;
 }
@@ -322,6 +324,7 @@ QComboBox:focus {
 QDoubleSpinBox:disabled,
 QSpinBox:disabled,
 QLineEdit:disabled,
+QDateTimeEdit:disabled,
 QComboBox:disabled {
     color: @text_disabled;
     border-color: @divider;
@@ -384,11 +387,13 @@ QSpinBox::down-arrow:disabled {
     image: none;
 }
 
+QDateTimeEdit::drop-down,
 QComboBox::drop-down {
     border: none;
     width: 22px;
 }
 
+QDateTimeEdit::down-arrow,
 QComboBox::down-arrow {
     image: url("@styles_dir/chevron-down.svg");
     width: 12px;
@@ -789,13 +794,15 @@ QWidget#preview-action-bar {
 }
 
 /* ------------------------------------------------------------
-   Group tab scroll area (viewport only — not propagated to children)
+   Output / group tab scroll areas (viewport only — not propagated to children)
    ------------------------------------------------------------ */
+QScrollArea#outputScroll,
 QScrollArea#groupScroll {
     background: transparent;
     border: none;
 }
 
+QScrollArea#outputScroll > QWidget > QWidget,
 QScrollArea#groupScroll > QWidget > QWidget {
     background: transparent;
 }

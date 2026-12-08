@@ -4,11 +4,14 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QDateTime, QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QDateTimeEdit,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -25,6 +28,7 @@ from PyQt6.QtWidgets import (
 from myphotoworks.models.settings import (
     AppSettings,
     CorrectionMode,
+    ExifFillMode,
     OutputPathMode,
     ResizeAxis,
 )
@@ -37,6 +41,12 @@ from myphotoworks.ui.section import HEADER_H, Section
 from myphotoworks.ui.styles import tokens
 
 RESIZE_PRESETS = [1080, 1920, 2048, 2560, 3840]
+
+EXIF_MODES = [
+    ("Off", ExifFillMode.OFF),
+    ("강제 지정", ExifFillMode.FORCE),
+    ("EXIF 정보가 없는 경우에만 지정", ExifFillMode.MISSING),
+]
 
 # Maps combo index → (CorrectionMode, recipe_key) for SettingsPanel / _EffectsBar
 _COMBO_ITEMS = build_correction_combo_items()
@@ -213,7 +223,6 @@ class SettingsPanel(QTabWidget):
         resize_group = Section("리사이즈 설정")
         form = QFormLayout(resize_group)
 
-        from PyQt6.QtWidgets import QCheckBox
         self._resize_cb = QCheckBox("리사이즈 적용")
         self._resize_cb.setChecked(self._settings.resize_enabled)
         self._resize_cb.toggled.connect(self._on_resize_toggled)
@@ -340,7 +349,104 @@ class SettingsPanel(QTabWidget):
         quality_layout.addWidget(self._quality_spin)
 
         layout.addWidget(quality_group)
-        return tab
+        layout.addWidget(self._build_exif_section())
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setObjectName("outputScroll")  # styled in light_table.qss
+        scroll.setWidget(tab)
+        for widget in (self._quality_slider, self._quality_spin,
+                       self._exif_mode_combo, self._exif_date_edit):
+            widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # the wheel must not give focus
+            widget.installEventFilter(self)
+        return scroll
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """Scrolling the output tab must not change a value the pointer happens to pass over."""
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()      # goes on to the scroll area
+            return True
+        return super().eventFilter(obj, event)
+
+    def _build_exif_section(self) -> Section:
+        group = Section("EXIF 입력")
+        grid = QGridLayout(group)
+        grid.setColumnStretch(1, 1)
+
+        self._exif_mode_combo = QComboBox()
+        for label, mode in EXIF_MODES:
+            self._exif_mode_combo.addItem(label, mode)
+        grid.addWidget(self._exif_mode_combo, 0, 0, 1, 2)
+
+        self._exif_model_cb = QCheckBox("카메라 모델")
+        self._exif_model_edit = QLineEdit()
+        self._exif_make_cb = QCheckBox("카메라 제조자")
+        self._exif_make_edit = QLineEdit()
+        self._exif_software_cb = QCheckBox("소프트웨어")
+        self._exif_software_edit = QLineEdit()
+        self._exif_date_cb = QCheckBox("촬영날짜")
+        self._exif_date_edit = QDateTimeEdit()
+        self._exif_date_edit.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self._exif_date_edit.setCalendarPopup(True)
+        self._exif_now_cb = QCheckBox("현재 시간(저장 시점)")
+        self._exif_now_cb.setToolTip("파일을 저장하는 순간의 시각을 촬영날짜로 기록합니다.")
+        for row, (box, edit) in enumerate((
+            (self._exif_model_cb, self._exif_model_edit),
+            (self._exif_make_cb, self._exif_make_edit),
+            (self._exif_software_cb, self._exif_software_edit),
+            (self._exif_date_cb, self._exif_now_cb),
+        ), start=1):
+            grid.addWidget(box, row, 0)
+            grid.addWidget(edit, row, 1)
+        # full width: beside a label it would not fit the panel's minimum width
+        grid.addWidget(self._exif_date_edit, 5, 0, 1, 2)
+
+        self._refresh_exif()
+        self._exif_mode_combo.currentIndexChanged.connect(self._on_exif_changed)
+        for box in (self._exif_model_cb, self._exif_make_cb, self._exif_software_cb,
+                    self._exif_date_cb, self._exif_now_cb):
+            box.toggled.connect(self._on_exif_changed)
+        for edit in (self._exif_model_edit, self._exif_make_edit, self._exif_software_edit):
+            edit.textChanged.connect(self._on_exif_changed)
+        self._exif_date_edit.dateTimeChanged.connect(self._on_exif_changed)
+        return group
+
+    def _refresh_exif(self) -> None:
+        """Show the settings in the EXIF widgets without firing signals: the slot reads every
+        widget, so a half-refreshed form would overwrite the settings."""
+        s = self._settings
+        date = (QDateTime(s.exif_date) if s.exif_date
+                else QDateTime.fromSecsSinceEpoch(QDateTime.currentSecsSinceEpoch()))
+        for widget, setter, value in (
+            (self._exif_mode_combo, "setCurrentIndex",
+             [mode for _label, mode in EXIF_MODES].index(s.exif_fill_mode)),
+            (self._exif_model_cb, "setChecked", s.exif_model_enabled),
+            (self._exif_model_edit, "setText", s.exif_model),
+            (self._exif_make_cb, "setChecked", s.exif_make_enabled),
+            (self._exif_make_edit, "setText", s.exif_make),
+            (self._exif_software_cb, "setChecked", s.exif_software_enabled),
+            (self._exif_software_edit, "setText", s.exif_software),
+            (self._exif_date_cb, "setChecked", s.exif_date_enabled),
+            (self._exif_now_cb, "setChecked", s.exif_date_now),
+            (self._exif_date_edit, "setDateTime", date),
+        ):
+            widget.blockSignals(True)
+            getattr(widget, setter)(value)
+            widget.blockSignals(False)
+        self._update_exif_controls()
+
+    def _update_exif_controls(self) -> None:
+        s = self._settings
+        on = s.exif_fill_mode != ExifFillMode.OFF
+        for box in (self._exif_model_cb, self._exif_make_cb,
+                    self._exif_software_cb, self._exif_date_cb):
+            box.setEnabled(on)
+        self._exif_model_edit.setEnabled(on and s.exif_model_enabled)
+        self._exif_make_edit.setEnabled(on and s.exif_make_enabled)
+        self._exif_software_edit.setEnabled(on and s.exif_software_enabled)
+        self._exif_now_cb.setEnabled(on and s.exif_date_enabled)
+        self._exif_date_edit.setEnabled(on and s.exif_date_enabled and not s.exif_date_now)
 
     def _refresh_output(self) -> None:
         mode = self._settings.output_path_mode
@@ -353,6 +459,7 @@ class SettingsPanel(QTabWidget):
         self._quality_slider.setValue(self._settings.output_quality)
         self._quality_spin.setValue(self._settings.output_quality)
         self._update_custom_dir_controls()
+        self._refresh_exif()
 
     def _update_custom_dir_controls(self) -> None:
         enabled = self._settings.output_path_mode == OutputPathMode.CUSTOM
@@ -450,6 +557,22 @@ class SettingsPanel(QTabWidget):
         self._quality_slider.setValue(value)
         self._quality_slider.blockSignals(False)
         self._settings.output_quality = value
+        self._emit()
+
+    def _on_exif_changed(self) -> None:
+        s = self._settings
+        s.exif_fill_mode = self._exif_mode_combo.currentData()
+        s.exif_model_enabled = self._exif_model_cb.isChecked()
+        s.exif_model = self._exif_model_edit.text()
+        s.exif_make_enabled = self._exif_make_cb.isChecked()
+        s.exif_make = self._exif_make_edit.text()
+        s.exif_software_enabled = self._exif_software_cb.isChecked()
+        s.exif_software = self._exif_software_edit.text()
+        s.exif_date_enabled = self._exif_date_cb.isChecked()
+        s.exif_date_now = self._exif_now_cb.isChecked()
+        if not s.exif_date_now:
+            s.exif_date = self._exif_date_edit.dateTime().toPyDateTime()
+        self._update_exif_controls()
         self._emit()
 
     def _emit(self) -> None:

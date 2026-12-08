@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 
 from myphotoworks.core.grouping import GroupingMode
@@ -10,6 +11,7 @@ from myphotoworks.core.ranking import SENSITIVITY_CHOICES
 from myphotoworks.models.settings import (
     AppSettings,
     CorrectionMode,
+    ExifFillMode,
     OutputPathMode,
     ResizeAxis,
 )
@@ -48,6 +50,16 @@ def save_settings(cfg: dict, settings: AppSettings) -> None:
         "output_prefix": settings.output_prefix,
         "output_suffix": settings.output_suffix,
         "output_quality": settings.output_quality,
+        "exif_fill_mode": settings.exif_fill_mode.value,
+        "exif_model_enabled": settings.exif_model_enabled,
+        "exif_model": settings.exif_model,
+        "exif_make_enabled": settings.exif_make_enabled,
+        "exif_make": settings.exif_make,
+        "exif_software_enabled": settings.exif_software_enabled,
+        "exif_software": settings.exif_software,
+        "exif_date_enabled": settings.exif_date_enabled,
+        "exif_date_now": settings.exif_date_now,
+        "exif_date": settings.exif_date.isoformat() if settings.exif_date else None,
         "grouping_mode": settings.grouping_mode.value,
         "similarity_slider": settings.similarity_slider,
         "time_gap": settings.time_gap,
@@ -75,6 +87,14 @@ def _sensitivity(value) -> float:
     return min((scale for scale, _name in SENSITIVITY_CHOICES), key=lambda s: abs(s - v))
 
 
+def _date(value) -> datetime | None:
+    """Date from a config value; an unusable one must not reset the other settings."""
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def load_settings(cfg: dict) -> AppSettings:
     """Deserialize AppSettings from cfg dict. Returns defaults on any error."""
     data = cfg.get(_SETTINGS_KEY)
@@ -95,6 +115,7 @@ def load_settings(cfg: dict) -> AppSettings:
             else:
                 correction_mode_str = CorrectionMode.NONE.value
 
+        exif_date = _date(data.get("exif_date"))
         return AppSettings(
             correction_mode=CorrectionMode(correction_mode_str),
             recipe_name=str(data.get("recipe_name", "")),
@@ -110,6 +131,17 @@ def load_settings(cfg: dict) -> AppSettings:
             output_prefix=str(data.get("output_prefix", "")),
             output_suffix=str(data.get("output_suffix", "")),
             output_quality=int(data.get("output_quality", 90)),
+            exif_fill_mode=ExifFillMode(data.get("exif_fill_mode", ExifFillMode.OFF.value)),
+            exif_model_enabled=bool(data.get("exif_model_enabled", False)),
+            exif_model=str(data.get("exif_model", "")),
+            exif_make_enabled=bool(data.get("exif_make_enabled", False)),
+            exif_make=str(data.get("exif_make", "")),
+            exif_software_enabled=bool(data.get("exif_software_enabled", False)),
+            exif_software=str(data.get("exif_software", "")),
+            exif_date_enabled=bool(data.get("exif_date_enabled", False)),
+            # without a usable date only "current time" can be written
+            exif_date_now=bool(data.get("exif_date_now", True)) or exif_date is None,
+            exif_date=exif_date,
             grouping_mode=GroupingMode(data.get("grouping_mode", GroupingMode.AUTO.value)),
             similarity_slider=int(data.get("similarity_slider", 50)),
             time_gap=float(data.get("time_gap", 2.0)),
