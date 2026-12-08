@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-08
+
 ### Added
 - 저장할 때 EXIF 입력: 출력 탭의 "EXIF 입력"에서 카메라 모델·제조자·소프트웨어·촬영날짜를 지정. Off / 강제 지정 / EXIF 정보가 없는 경우에만 지정(항목별 판단) 중 선택하고, 항목마다 체크박스로 저장 여부를 정함. 촬영날짜는 지정한 일시 또는 파일을 저장하는 시점의 현재 시간. EXIF가 없는 PNG·BMP 원본에도 적용
 
